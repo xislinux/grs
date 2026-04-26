@@ -1,0 +1,68 @@
+name: Build PaperMC 1.21.5 Server with SlimeFun (following redirects)
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build-server:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+
+      - name: Create server directory
+        run: mkdir -p server
+
+      - name: Download PaperMC 1.21.5 JAR
+        run: |
+          cd server
+          wget -O paper.jar "https://fill-data.papermc.io/v1/objects/2ae6ae22adf417699746e0f89fc2ef6cb6ee050a5f6608cee58f0535d60b509e/paper-1.21.5-114.jar"
+
+      - name: Download SlimeFun from Blob Builds (follow redirects)
+        run: |
+          cd server
+          mkdir -p plugins
+          # The --max-redirect flag ensures wget follows redirects (default is 20)
+          wget --max-redirect=5 -O plugins/SlimeFun.jar "https://blob.build/api/build/Slimefun4/1160/download"
+
+      - name: Verify SlimeFun downloaded correctly
+        run: |
+          cd server/plugins
+          if [ ! -f SlimeFun.jar ] || [ ! -s SlimeFun.jar ]; then
+            echo "Error: SlimeFun.jar not downloaded properly"
+            exit 1
+          fi
+          echo "SlimeFun.jar size: $(du -h SlimeFun.jar | cut -f1)"
+          file SlimeFun.jar | grep -q "zip" && echo "Valid JAR file" || echo "Warning: May not be a valid JAR"
+
+      - name: Run server once to generate files
+        run: |
+          cd server
+          echo "eula=false" > eula.txt
+          java -jar paper.jar --nogui || true
+
+      - name: Accept Minecraft EULA
+        run: |
+          cd server
+          sed -i 's/eula=false/eula=true/' eula.txt
+
+      - name: Zip the complete server directory
+        run: |
+          zip -r papermc-1.21.5-server.zip server/
+
+      - name: Push the zip file to the repository
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add papermc-1.21.5-server.zip
+          git commit -m "Add built PaperMC 1.21.5 server with SlimeFun Build 1160 [skip ci]" || echo "No changes to commit"
+          git push
