@@ -1,4 +1,4 @@
-name: Build PaperMC 1.21.5 Server with SlimeFun (following redirects)
+name: Build PaperMC 1.21.5 Server with SlimeFun (Fixed)
 
 on:
   workflow_dispatch:
@@ -8,6 +8,9 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+    env:
+      # Optional: Silence Node.js warnings (not required, just cleaner logs)
+      FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: "true"
 
     steps:
       - name: Checkout repository
@@ -25,44 +28,62 @@ jobs:
       - name: Download PaperMC 1.21.5 JAR
         run: |
           cd server
-          wget -O paper.jar "https://fill-data.papermc.io/v1/objects/2ae6ae22adf417699746e0f89fc2ef6cb6ee050a5f6608cee58f0535d60b509e/paper-1.21.5-114.jar"
+          echo "Downloading Paper 1.21.5..."
+          curl -L -o paper.jar "https://fill-data.papermc.io/v1/objects/2ae6ae22adf417699746e0f89fc2ef6cb6ee050a5f6608cee58f0535d60b509e/paper-1.21.5-114.jar"
+          if [ ! -f paper.jar ] || [ ! -s paper.jar ]; then
+            echo "ERROR: Paper download failed"
+            exit 1
+          fi
+          echo "Paper download successful"
 
-      - name: Download SlimeFun from Blob Builds (follow redirects)
+      - name: Download SlimeFun (attempt latest build)
         run: |
           cd server
           mkdir -p plugins
-          # The --max-redirect flag ensures wget follows redirects (default is 20)
-          wget --max-redirect=5 -O plugins/SlimeFun.jar "https://blob.build/api/build/Slimefun4/1160/download"
-
-      - name: Verify SlimeFun downloaded correctly
-        run: |
-          cd server/plugins
-          if [ ! -f SlimeFun.jar ] || [ ! -s SlimeFun.jar ]; then
-            echo "Error: SlimeFun.jar not downloaded properly"
+          
+          # Try latest build first
+          echo "Attempting to download latest SlimeFun build..."
+          curl -L -o plugins/SlimeFun.jar "https://blob.build/api/build/Slimefun4/latest/download"
+          
+          # Verify download
+          if [ ! -f plugins/SlimeFun.jar ] || [ ! -s plugins/SlimeFun.jar ]; then
+            echo "ERROR: Failed to download from latest endpoint"
+            # Fallback to known working build (check blob.build website for current build numbers)
+            echo "Trying fallback build 1159..."
+            curl -L -o plugins/SlimeFun.jar "https://blob.build/api/build/Slimefun4/1159/download"
+          fi
+          
+          # Final verification
+          if [ ! -f plugins/SlimeFun.jar ] || [ ! -s plugins/SlimeFun.jar ]; then
+            echo "ERROR: All SlimeFun download attempts failed"
             exit 1
           fi
-          echo "SlimeFun.jar size: $(du -h SlimeFun.jar | cut -f1)"
-          file SlimeFun.jar | grep -q "zip" && echo "Valid JAR file" || echo "Warning: May not be a valid JAR"
+          
+          echo "SlimeFun downloaded successfully. Size: $(du -h plugins/SlimeFun.jar | cut -f1)"
 
       - name: Run server once to generate files
         run: |
           cd server
           echo "eula=false" > eula.txt
+          echo "Running Paper server once (will fail - expected)..."
           java -jar paper.jar --nogui || true
+          echo "Server run completed"
 
       - name: Accept Minecraft EULA
         run: |
           cd server
           sed -i 's/eula=false/eula=true/' eula.txt
+          echo "EULA accepted"
 
       - name: Zip the complete server directory
         run: |
           zip -r papermc-1.21.5-server.zip server/
+          echo "Zip created: papermc-1.21.5-server.zip"
 
       - name: Push the zip file to the repository
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
           git add papermc-1.21.5-server.zip
-          git commit -m "Add built PaperMC 1.21.5 server with SlimeFun Build 1160 [skip ci]" || echo "No changes to commit"
+          git commit -m "Add built PaperMC 1.21.5 server with SlimeFun [skip ci]" || echo "No changes to commit"
           git push
